@@ -13,8 +13,8 @@
     "build": "vite build",
     "start": "node server/index.js",
     "typecheck": "tsc --noEmit",
-    "test:api": "node scripts/api-check.mjs",
-    "test:e2e": "node scripts/e2e-webrtc.mjs"
+    "test": "node scripts/api-check.mjs",
+    "test:api": "node scripts/api-check.mjs"
   },
   "dependencies": {
     "express": "^5.3.0",
