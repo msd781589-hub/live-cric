@@ -9,6 +9,11 @@ const CHAT_RATE_COUNT = 5;
 const CHAT_RATE_WINDOW_MS = 5000;
 const UNIQUE_VIEWER_CAP = 20000;
 
+export function cleanStreamId(value) {
+  const raw = String(value || '').replace(/[^\w-]/g, '').slice(0, 24);
+  return raw || 'main';
+}
+
 export function sanitizeText(value, maxLength = CHAT_MAX_LEN) {
   return String(value ?? '')
     // eslint-disable-next-line no-control-regex
@@ -330,21 +335,41 @@ export class LiveHub {
       case 'offer': {
         if (!isHost) return;
         const viewer = room.viewers.get(String(msg.to || ''));
-        if (viewer) send(viewer.ws, { type: 'offer', sdp: msg.sdp });
+        const sid = cleanStreamId(msg.streamId);
+        if (viewer) send(viewer.ws, { type: 'offer', sdp: msg.sdp, streamId: sid });
         return;
       }
       case 'answer': {
         if (isHost) return;
-        if (room.host) send(room.host.ws, { type: 'answer', from: sender.connId, sdp: msg.sdp });
+        if (room.host) {
+          send(room.host.ws, {
+            type: 'answer',
+            from: sender.connId,
+            sdp: msg.sdp,
+            streamId: cleanStreamId(msg.streamId),
+          });
+        }
         return;
       }
       case 'ice': {
+        const sid = cleanStreamId(msg.streamId);
         if (isHost) {
           const viewer = room.viewers.get(String(msg.to || ''));
-          if (viewer) send(viewer.ws, { type: 'ice', candidate: msg.candidate });
+          if (viewer) send(viewer.ws, { type: 'ice', candidate: msg.candidate, streamId: sid });
         } else if (room.host) {
-          send(room.host.ws, { type: 'ice', from: sender.connId, candidate: msg.candidate });
+          send(room.host.ws, {
+            type: 'ice',
+            from: sender.connId,
+            candidate: msg.candidate,
+            streamId: sid,
+          });
         }
+        return;
+      }
+      case 'stream-remove': {
+        if (!isHost) return;
+        const viewer = room.viewers.get(String(msg.to || ''));
+        if (viewer) send(viewer.ws, { type: 'stream-remove', streamId: cleanStreamId(msg.streamId) });
         return;
       }
       case 'tracks': {
@@ -363,7 +388,9 @@ export class LiveHub {
       }
       case 'request-offer': {
         if (isHost) return;
-        if (room.host) send(room.host.ws, { type: 'request-offer', from: sender.connId });
+        if (room.host) {
+          send(room.host.ws, { type: 'request-offer', from: sender.connId, streamId: cleanStreamId(msg.streamId) });
+        }
         return;
       }
       case 'stats': {
