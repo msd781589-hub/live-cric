@@ -34,7 +34,6 @@ interface PlayerProps {
  * - HLS mode: hls.js with adaptive bitrate and manual quality selection.
  */
 export function Player({
-  stream,
   isLive,
   hostOnline,
   viewers,
