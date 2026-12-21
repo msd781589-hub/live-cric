@@ -72,13 +72,7 @@ export function Watch() {
   const displayName = user?.displayName || selfName;
   const socketEnabled = phase === 'ready';
 
-  const {
-    state: socketState,
-    send,
-    on,
-    onOpen,
-    onClose,
-  } = useLiveSocket({
+  const { state: socketState, send, on } = useLiveSocket({
     role: 'viewer',
     slug,
     token: token || undefined,
@@ -180,14 +174,6 @@ export function Watch() {
         if (metaRes.requiresAccess) {
           // Try automatic access: owner, admin, invited account, or stored token.
           let unlocked: string | null = null;
-          if (accessToken) {
-            // A token that failed to unlock is stale; clear it.
-            try {
-              accessToken = accessToken;
-            } catch {
-              /* ignore */
-            }
-          }
           try {
             const res = await api<AccessResponse>(`/api/streams/${encodeURIComponent(slug)}/access`, {
               method: 'POST',
@@ -358,15 +344,11 @@ export function Watch() {
       }),
       on('error', (msg: SocketMessage) => {
         const m = msg as Record<string, any>;
+        const code = String(m.code || '');
         toast(String(m.message || 'Room error.'), 'error');
-      }),
-      onOpen(() => {
-        rtc.setSignalingConnected?.(true);
-      }),
-      onClose((info?: { code?: number; reason?: string }) => {
-        rtc.handleSignalingLost();
-        if (info?.code === 4401 || info?.code === 4403) {
-          toast('Access to this stream is no longer valid.', 'error');
+        if (code === 'access_denied' || code === 'account_suspended' || code === 'capacity') {
+          setTracks([]);
+          rtc.setTracks([]);
         }
       }),
     ];
@@ -381,15 +363,13 @@ export function Watch() {
 
   /* ---------------- socket connectivity -> engine ---------------- */
   useEffect(() => {
-    const rtc = rtcRef.current as (ViewerRtc & { setSignalingConnected?: (v: boolean) => void }) | null;
+    const rtc = rtcRef.current;
     if (!rtc) return;
-    if (socketState === 'connected') rtc.setSignalingConnected?.(true);
-    if (socketState === 'reconnecting' || socketState === 'closed') {
-      rtc.setSignalingConnected?.(false);
-      if (isLive) rtc.handleSignalingLost();
+    if ((socketState === 'reconnecting' || socketState === 'closed') && isLive) {
+      rtc.handleSignalingLost();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [socketState]);
+  }, [socketState, isLive]);
 
   /* ---------------- buffering end reporting ---------------- */
   useEffect(() => {
