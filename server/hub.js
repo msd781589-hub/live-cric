@@ -205,25 +205,15 @@ export class LiveHub {
       }
       this.broadcastPresence(room);
     } else {
-      if (!user && stream.visibility === 'private') {
+      if (stream.visibility === 'private') {
         const access = token ? verifyToken(token) : null;
-        if (!access || access.typ !== 'access' || access.sid !== stream.id) {
+        const hasAccessToken = Boolean(access && access.typ === 'access' && access.sid === stream.id);
+        const isOwner = Boolean(user && user.id === stream.ownerId);
+        const isAdmin = Boolean(user && user.role === 'admin');
+        const isInvited = Boolean(user && (stream.allowlist || []).includes(user.email));
+        if (!hasAccessToken && !isOwner && !isAdmin && !isInvited) {
           return deny('access_denied', 'This private stream requires an access key or an invitation.', 4401);
         }
-      } else if (token) {
-        const access = verifyToken(token);
-        if (access && access.typ === 'access' && access.sid !== stream.id) {
-          return deny('access_denied', 'Access token does not match this stream.', 4401);
-        }
-      }
-      if (stream.visibility === 'private' && !user) {
-        const access = verifyToken(token);
-        if (!access || access.typ !== 'access' || access.sid !== stream.id) {
-          return deny('access_denied', 'This private stream requires an access key or an invitation.', 4401);
-        }
-      }
-      if (user?.role === 'admin' && stream.visibility === 'private') {
-        // Administrators can always monitor private streams.
       }
 
       if (room.mediaMode === 'webrtc' && room.viewers.size >= this.config.MAX_P2P_VIEWERS) {
@@ -363,8 +353,10 @@ export class LiveHub {
         room.tracks = tracks.map((track) => ({
           id: String(track.id || '').slice(0, 120),
           kind: track.kind === 'audio' ? 'audio' : 'video',
-          source: ['screen', 'camera', 'mic'].includes(track.source) ? track.source : 'camera',
+          source: ['screen', 'camera', 'mic', 'audio'].includes(track.source) ? track.source : 'camera',
           label: sanitizeText(track.label, 60),
+          streamId: String(track.streamId || '').replace(/[^\w-]/g, '').slice(0, 64),
+          active: track.active !== false,
         }));
         this.broadcast(room, { type: 'tracks', tracks: room.tracks }, { skipHost: true });
         return;
