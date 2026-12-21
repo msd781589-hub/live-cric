@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
-import { api, copyText, errorMessage, streamShareUrl } from '../lib/api';
+import { Link, Navigate, useParams } from 'react-router-dom';
+import { api, copyText, errorMessage, getClientId, streamShareUrl } from '../lib/api';
 import { shareLink } from '../lib/share';
 import { toast } from '../lib/toast';
 import { useAuth } from '../context/AuthContext';
@@ -63,9 +63,16 @@ function errText(error: unknown): string {
   return 'The media device could not be started.';
 }
 
+function shareUrlFor(stream: HostStream): string {
+  return streamShareUrl(window.location.origin, {
+    watchPath: stream.watchPath,
+    visibility: stream.visibility,
+    shareKey: stream.shareKey,
+  });
+}
+
 export function Studio() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
 
   const [stream, setStream] = useState<HostStream | null>(null);
@@ -76,7 +83,6 @@ export function Studio() {
   const [live, setLive] = useState(false);
   const [starting, setStarting] = useState(false);
   const [hostToken, setHostToken] = useState<string | null>(null);
-  const [iceServers, setIceServers] = useState<RTCIceServer[]>([]);
   const [caps, setCaps] = useState<Capabilities | null>(null);
   const [maxP2PViewers, setMaxP2PViewers] = useState<number | null>(null);
   const [hlsUrl, setHlsUrl] = useState<string | null>(null);
@@ -106,7 +112,7 @@ export function Studio() {
   const previewCameraRef = useRef<HTMLVideoElement | null>(null);
   const joinedRef = useRef<Set<string>>(new Set());
 
-  const isOwner = Boolean(stream && user && stream.ownerId === user.id) || !stream?.ownerId;
+  const isOwner = Boolean(stream && user);
   const socketEnabled = Boolean(live && hostToken && stream?.slug && isOwner);
   const socket = useLiveSocket({
     role: 'host',
@@ -201,7 +207,6 @@ export function Studio() {
       socket.on('welcome', (msg) => {
         setCaps((msg.capabilities as Capabilities) || null);
         setMaxP2PViewers(Number(msg.limits?.maxP2PViewers) || null);
-        if (Array.isArray(msg.iceServers)) setIceServers(msg.iceServers as RTCIceServer[]);
         if (typeof msg.viewerCount === 'number') setViewerCount(msg.viewerCount);
         if (typeof msg.stream?.chatEnabled === 'boolean') setChatEnabled(msg.stream.chatEnabled);
         if (Array.isArray(msg.messages)) setMessages(msg.messages as ChatMessage[]);
@@ -215,7 +220,7 @@ export function Studio() {
           onStats: (stats) => setEgressKbps(Math.max(0, Math.round(stats.egressKbps || 0))),
         });
         bcRef.current = bc;
-        setBcState(bc.state ? bc.state() : EMPTY_STATE);
+        setBcState(EMPTY_STATE);
       }),
     [socket, destroyBroadcaster],
   );
@@ -373,7 +378,6 @@ export function Studio() {
       setLive(true);
       setHostToken(data.hostToken);
       setHlsUrl(data.media?.hlsUrl || null);
-      if (Array.isArray(data.media?.iceServers)) setIceServers(data.media.iceServers as RTCIceServer[]);
       if (typeof data.limits?.maxP2PViewers === 'number') setMaxP2PViewers(data.limits.maxP2PViewers);
       if (data.capabilities) setCaps(data.capabilities);
       setNow(Date.now());
@@ -445,7 +449,7 @@ export function Studio() {
 
   const startCamera = () =>
     handleMedia('camera', async () => {
-      await bcRef.current?.enableCamera(cameraChoice || null);
+      await bcRef.current?.enableCamera(cameraChoice || undefined);
     });
 
   const stopCamera = () => {
@@ -458,7 +462,7 @@ export function Studio() {
 
   const startMic = () =>
     handleMedia('mic', async () => {
-      await bcRef.current?.enableMic(micChoice || null);
+      await bcRef.current?.enableMic(micChoice || undefined);
     });
 
   const stopMic = () => {
@@ -504,7 +508,7 @@ export function Studio() {
 
   const copyStreamLink = async () => {
     if (!stream) return;
-    const url = streamShareUrl(stream.slug);
+    const url = shareUrlFor(stream);
     try {
       await copyText(url);
       toast('Stream link copied to clipboard.', 'success');
@@ -515,8 +519,8 @@ export function Studio() {
 
   const shareStream = async () => {
     if (!stream) return;
-    const url = streamShareUrl(stream.slug);
-    const result = await shareLink({ title: stream.title, text: `Watch ${stream.title} live on LiveX`, url });
+    const url = shareUrlFor(stream);
+    const result = await shareLink(stream.title, url);
     if (result === 'copied') toast('Stream link copied — ready to share.', 'success');
     else if (result === 'failed') toast('Sharing is not available in this browser.', 'error');
   };
@@ -634,7 +638,7 @@ export function Studio() {
           : 'Disconnected';
   const displaySupported = isDisplayCaptureSupported();
   const rtcSupported = isWebRtcSupported();
-  const viewers = Math.max(viewerCount, Number(analytics?.currentViewers ?? 0));
+  const viewers = Math.max(viewerCount, Number(analytics?.current?.viewers ?? 0));
   const allowlist = stream.allowlist || [];
 
   return (
@@ -688,7 +692,7 @@ export function Studio() {
               {new Date(stream.createdAt).toLocaleDateString()}
             </p>
             <div className="studio-link-row">
-              <code className="code studio-link">{streamShareUrl(stream.slug)}</code>
+              <code className="code studio-link">{shareUrlFor(stream)}</code>
               <button type="button" className="btn btn-outline btn-sm" onClick={() => void copyStreamLink()}>
                 <Icon name="copy" size={14} /> Copy link
               </button>
@@ -718,7 +722,7 @@ export function Studio() {
           <div className="banner banner-info">
             <Icon name="info" size={16} />
             <span>
-              Your stream page is ready at <strong>{streamShareUrl(stream.slug)}</strong>. Click{' '}
+              Your stream page is ready at <strong>{shareUrlFor(stream)}</strong>. Click{' '}
               <strong>Go live</strong> when you are ready to broadcast — viewers can join at any time,
               including after you have gone live.
             </span>
@@ -975,13 +979,13 @@ export function Studio() {
                       : 'Anyone with this link can watch without signing in.'}
                   </p>
                   <div className="studio-link-row">
-                    <code className="code studio-link">{shareUrl || streamShareUrl(stream.slug)}</code>
+                    <code className="code studio-link">{shareUrl || shareUrlFor(stream)}</code>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
                       onClick={async () => {
                         try {
-                          await copyText(shareUrl || streamShareUrl(stream.slug));
+                          await copyText(shareUrl || shareUrlFor(stream));
                           toast('Stream link copied to clipboard.', 'success');
                         } catch {
                           toast('Could not copy automatically — select and copy the link.', 'error');
@@ -1082,16 +1086,23 @@ export function Studio() {
                 </div>
                 <div className="metric-row">
                   <span className="metric-label">Peak viewers</span>
-                  <span className="metric-value">{formatNumber(Number(analytics?.peakViewers ?? 0))}</span>
+                  <span className="metric-value">
+                    {formatNumber(
+                      Math.max(
+                        Number(analytics?.current?.peakViewers ?? 0),
+                        Number(analytics?.lifetime?.peakViewers ?? 0),
+                      ),
+                    )}
+                  </span>
                 </div>
                 <div className="metric-row">
                   <span className="metric-label">Total unique viewers</span>
-                  <span className="metric-value">{formatNumber(Number(analytics?.uniqueViewers ?? 0))}</span>
+                  <span className="metric-value">{formatNumber(Number(analytics?.lifetime?.uniqueViewers ?? 0))}</span>
                 </div>
                 <div className="metric-row">
                   <span className="metric-label">Avg watch duration</span>
                   <span className="metric-value">
-                    {formatDuration(Number(analytics?.avgWatchSeconds ?? 0))}
+                    {formatDuration(Number(analytics?.lifetime?.avgWatchSeconds ?? 0))}
                   </span>
                 </div>
                 <div className="metric-row">
@@ -1101,19 +1112,19 @@ export function Studio() {
                 <div className="metric-row">
                   <span className="metric-label">Buffering events</span>
                   <span className="metric-value">
-                    {formatNumber(Number(analytics?.bufferingEvents ?? 0))}
+                    {formatNumber(Number(analytics?.lifetime?.bufferingEvents ?? 0))}
                   </span>
                 </div>
                 <div className="metric-row">
                   <span className="metric-label">Reconnections</span>
                   <span className="metric-value">
-                    {formatNumber(Number(analytics?.reconnects ?? 0))}
+                    {formatNumber(Number(analytics?.lifetime?.reconnects ?? 0))}
                   </span>
                 </div>
                 <div className="metric-row">
                   <span className="metric-label">Playback errors</span>
                   <span className="metric-value">
-                    {formatNumber(Number(analytics?.playbackErrors ?? 0))}
+                    {formatNumber(Number(analytics?.lifetime?.playbackErrors ?? 0))}
                   </span>
                 </div>
                 <div className="metric-row">
@@ -1164,7 +1175,7 @@ export function Studio() {
                 messages={messages}
                 chatEnabled={chatEnabled}
                 canModerate
-                self={{ clientId: socket.clientId || '', userId: user.id, name: user.displayName }}
+                self={{ clientId: getClientId(), userId: user.id, name: user.displayName }}
                 selfRole="host"
                 blocked={false}
                 connected={socket.state === 'connected'}
